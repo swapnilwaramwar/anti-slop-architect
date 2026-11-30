@@ -68,6 +68,7 @@ anti-slop-architect/
 │       ├── SKILL.md                  # 5-step repository hardening runbook
 │       └── references/
 │           ├── dbt_bigquery_guardrails.md
+│           ├── python_ai_guardrails.md
 │           └── state_machine_testing.md
 ├── scripts/
 │   └── verify_guardrails.py          # Self-checks for this plugin repository

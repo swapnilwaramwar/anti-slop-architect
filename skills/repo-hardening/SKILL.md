@@ -21,6 +21,7 @@ Convert fragile natural-language guidelines into deterministic, fast-failing ver
    - Implement a fast (`<2s`) offline script checking AST/SQL/manifest invariants and medallion/module layer boundaries.
    - Enable strict compiler/schema contracts (e.g., dbt `contract: { enforced: true }`, strict type checking) at external data boundaries.
    - For dbt/BigQuery projects, consult [dbt_bigquery_guardrails.md](./references/dbt_bigquery_guardrails.md).
+   - For Python services, MCP servers, and AI-agent repos, consult [python_ai_guardrails.md](./references/python_ai_guardrails.md).
 3. **Add Middle-Layer Unit & State-Machine Verification**
    - Add offline unit tests covering edge cases, junk-token filtering, and incremental state logic.
    - For merge/redirect/stateful pipelines or multi-hop graphs, add property-based state-machine tests or convergence invariants per [state_machine_testing.md](./references/state_machine_testing.md).

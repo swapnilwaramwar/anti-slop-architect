@@ -38,7 +38,7 @@ Instead of asking agents to *remember* your standards, you encode each invariant
 | **Closed-Loop `Stop` Hook** | [hooks.json](hooks.json) + [hooks/stop_verify.py](hooks/stop_verify.py) | Runs `scripts/verify_guardrails.py` (or `.agents/verify_guardrails.py`) on dirty git workspaces before ending a turn; loops back up to 2 times on failure (`MAX_CONTINUATIONS = 2`) and skips clean/non-guardrail repos immediately. |
 | **FinOps `PreToolUse` Hook** | [hooks.json](hooks.json) + [hooks/pre_command_gate.py](hooks/pre_command_gate.py) | Intercepts `run_command` calls running `dbt run` without `use_record_limit` in repositories whose `dbt_project.yml` defines `use_record_limit`, prompting for confirmation before scanning full partitions. |
 | **Always-On Rule** | [rules/AGENTS.md](rules/AGENTS.md) | Instructs agents never to treat prose docs as enforcement, run repo-local `verify_guardrails.py` after edits, and keep workspace `AGENTS.md` files minimal. |
-| **Repo Hardening Skill** | [skills/repo-hardening/SKILL.md](skills/repo-hardening/SKILL.md) | 5-step runbook + reference templates ([dbt/BigQuery guardrails](skills/repo-hardening/references/dbt_bigquery_guardrails.md), [Hypothesis state-machine tests](skills/repo-hardening/references/state_machine_testing.md)). |
+| **Repo Hardening Skill** | [skills/repo-hardening/SKILL.md](skills/repo-hardening/SKILL.md) | 5-step runbook + reference templates ([Python/AI-agent guardrails](skills/repo-hardening/references/python_ai_guardrails.md), [dbt/BigQuery guardrails](skills/repo-hardening/references/dbt_bigquery_guardrails.md), [Hypothesis state-machine tests](skills/repo-hardening/references/state_machine_testing.md)). |
 | **Self-Checks & Tests** | [scripts/verify_guardrails.py](scripts/verify_guardrails.py) + [tests/test_hooks.py](tests/test_hooks.py) | Validates plugin/hook manifests, skill frontmatter/links, Python syntax, and hook stdin/stdout contracts offline. |
 
 ---
@@ -90,6 +90,7 @@ python3 -m unittest discover -s tests -v
 
 - [Architecture & Enforcement Layers](docs/architecture.md)
 - [Hooks, Pre-Commit & CI Customization](docs/hooks-and-customization.md)
+- [Python & AI-Agent Guardrails Reference](skills/repo-hardening/references/python_ai_guardrails.md)
 - [dbt + BigQuery Guardrails Reference](skills/repo-hardening/references/dbt_bigquery_guardrails.md)
 - [Stateful Property Testing & Graph Invariants](skills/repo-hardening/references/state_machine_testing.md)
 - [Contributing Guide](CONTRIBUTING.md)
