@@ -36,9 +36,9 @@ MODELS_DIR = ROOT / "models"
 DOCS_DIR = ROOT / "docs"
 MANIFEST_PATH = ROOT / "target" / "manifest.json"
 
-PARTITION_COLUMNS = ("OPEN_DATE", "EVENT_ISSUE_MODIFIED_DATE")
-CONTRACT_MODELS = ("ISSUE_SUMMARY_V", "ISSUE_REDIRECT_V", "int_canonical_events")
-LINK_MODEL_STEMS = ("int_deterministic_links",)
+PARTITION_COLUMNS = ("CREATED_DATE", "EVENT_MODIFIED_DATE")
+CONTRACT_MODELS = ("entity_summary_v", "entity_redirect_v", "int_canonical_events")
+LINK_MODEL_STEMS = ("int_entity_links",)
 
 JINJA_BLOCK_RE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}", re.DOTALL)
 SELECT_STAR_RE = re.compile(r"\bSELECT\s+\*\s+FROM\b", re.IGNORECASE)

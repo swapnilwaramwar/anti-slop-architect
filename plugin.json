@@ -2,6 +2,8 @@
   "name": "anti-slop-guardrails",
   "displayName": "Anti-Slop Guardrails",
   "version": "1.0.0",
+  "license": "MIT",
+  "author": "Swapnil Waramwar",
   "description": "Enforces deterministic architecture, AST/SQL linters, schema contracts, and closed-loop verification hooks so coding agents self-correct before finishing.",
   "repository": "https://github.com/swapnilwaramwar/anti-slop-architect",
   "suggestedPrompts": [

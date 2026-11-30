@@ -10,7 +10,7 @@ Simulates arbitrary event arrivals, bridging events, oldest-ID survivor merges, 
 
 ```python
 #!/usr/bin/env python3
-"""Property-based state machine verifying episode merge & redirect invariants."""
+"""Property-based state machine verifying entity merge & redirect invariants."""
 
 from __future__ import annotations
 
@@ -22,13 +22,13 @@ from hypothesis import strategies as st
 
 @dataclass(frozen=True)
 class Event:
-    esk: str
-    vin: str
+    event_id: str
+    entity_key: str
     ts: int
 
 
-class EpisodeMergeStateMachine(RuleBasedStateMachine):
-    """Models incremental episode assignment, oldest-ID survival, and redirects."""
+class EntityMergeStateMachine(RuleBasedStateMachine):
+    """Models incremental entity assignment, oldest-ID survival, and redirects."""
 
     events = Bundle("events")
 
@@ -36,13 +36,13 @@ class EpisodeMergeStateMachine(RuleBasedStateMachine):
         super().__init__()
         self.next_seq = 0
         self.all_events: dict[str, Event] = {}
-        self.active_assignment: dict[str, str] = {}   # esk -> issue_record_id
+        self.active_assignment: dict[str, str] = {}   # event_id -> record_id
         self.redirects: dict[str, str] = {}           # loser_id -> survivor_id
-        self.issue_inception: dict[str, int] = {}     # issue_id -> earliest event ts
+        self.record_inception: dict[str, int] = {}    # record_id -> earliest event ts
 
-    def _resolve_transitive(self, issue_id: str) -> str:
+    def _resolve_transitive(self, record_id: str) -> str:
         seen: set[str] = set()
-        curr = issue_id
+        curr = record_id
         while curr in self.redirects:
             assert curr not in seen, f"Redirect cycle detected at {curr}"
             seen.add(curr)
@@ -51,21 +51,21 @@ class EpisodeMergeStateMachine(RuleBasedStateMachine):
 
     @rule(
         target=events,
-        vin=st.sampled_from(["VIN001", "VIN002"]),
+        entity_key=st.sampled_from(["KEY_001", "KEY_002"]),
         ts=st.integers(min_value=1, max_value=10_000),
     )
-    def arrive_singleton(self, vin: str, ts: int) -> str:
+    def arrive_singleton(self, entity_key: str, ts: int) -> str:
         self.next_seq += 1
-        esk = f"esk_{self.next_seq:04d}"
-        issue_id = f"iss_{self.next_seq:04d}"
-        self.all_events[esk] = Event(esk=esk, vin=vin, ts=ts)
-        self.active_assignment[esk] = issue_id
-        self.issue_inception[issue_id] = ts
-        return esk
+        event_id = f"evt_{self.next_seq:04d}"
+        record_id = f"rec_{self.next_seq:04d}"
+        self.all_events[event_id] = Event(event_id=event_id, entity_key=entity_key, ts=ts)
+        self.active_assignment[event_id] = record_id
+        self.record_inception[record_id] = ts
+        return event_id
 
     @rule(a=events, b=events)
     def bridge_events(self, a: str, b: str) -> None:
-        if a == b or self.all_events[a].vin != self.all_events[b].vin:
+        if a == b or self.all_events[a].entity_key != self.all_events[b].entity_key:
             return
 
         rep_a = self._resolve_transitive(self.active_assignment[a])
@@ -76,14 +76,14 @@ class EpisodeMergeStateMachine(RuleBasedStateMachine):
         # Oldest-ID Survivor Rule: earliest inception timestamp, tie-broken by ID
         winner, loser = min(
             [(rep_a, rep_b), (rep_b, rep_a)],
-            key=lambda pair: (self.issue_inception[pair[0]], pair[0]),
+            key=lambda pair: (self.record_inception[pair[0]], pair[0]),
         )
         self.redirects[loser] = winner
 
         # Re-point all events from loser -> winner and compact existing redirects
-        for esk, curr_issue in list(self.active_assignment.items()):
-            if curr_issue == loser:
-                self.active_assignment[esk] = winner
+        for event_id, curr_record in list(self.active_assignment.items()):
+            if curr_record == loser:
+                self.active_assignment[event_id] = winner
         for old_loser, target in list(self.redirects.items()):
             if target == loser:
                 self.redirects[old_loser] = winner
@@ -103,8 +103,8 @@ class EpisodeMergeStateMachine(RuleBasedStateMachine):
             )
 
 
-TestEpisodeMerge = EpisodeMergeStateMachine.TestCase
-TestEpisodeMerge.settings = settings(max_examples=200, stateful_step_count=40)
+TestEntityMerge = EntityMergeStateMachine.TestCase
+TestEntityMerge.settings = settings(max_examples=200, stateful_step_count=40)
 ```
 
 ---
@@ -112,31 +112,31 @@ TestEpisodeMerge.settings = settings(max_examples=200, stateful_step_count=40)
 ## 2. dbt Singular SQL Invariant Templates
 
 ### `tests/assert_components_converged.sql`
-Ensures iterative label propagation (e.g. `int_event_components_08` vs `int_event_components_09`) reached a fixed point with zero unconverged nodes:
+Ensures iterative label propagation (e.g. `int_entity_components_08` vs `int_entity_components_09`) reached a fixed point with zero unconverged nodes:
 
 ```sql
 -- Fails if any linked node changed component_id on the final propagation pass
 SELECT
-    p9.esk,
+    p9.event_id,
     p8.component_id AS pass_08_component_id,
     p9.component_id AS pass_09_component_id
-FROM {{ ref('int_event_components_09') }} p9
-INNER JOIN {{ ref('int_event_components_08') }} p8
-    ON p9.esk = p8.esk
+FROM {{ ref('int_entity_components_09') }} p9
+INNER JOIN {{ ref('int_entity_components_08') }} p8
+    ON p9.event_id = p8.event_id
 WHERE p9.component_id != p8.component_id
 ```
 
 ### `tests/assert_no_redirect_cycles.sql`
-Ensures `ISSUE_REDIRECT_V` has zero self-loops, zero cycles, and zero uncompacted multi-hop chains where a `survivor_issue_record_id` also appears as a `loser_issue_record_id`:
+Ensures `entity_redirect_v` has zero self-loops, zero cycles, and zero uncompacted multi-hop chains where a `survivor_record_id` also appears as a `loser_record_id`:
 
 ```sql
 -- Fails on self-loops or uncompacted multi-hop / cyclic redirects
 SELECT
-    r1.loser_issue_record_id,
-    r1.survivor_issue_record_id
-FROM {{ ref('ISSUE_REDIRECT_V') }} r1
-LEFT JOIN {{ ref('ISSUE_REDIRECT_V') }} r2
-    ON r1.survivor_issue_record_id = r2.loser_issue_record_id
-WHERE r1.loser_issue_record_id = r1.survivor_issue_record_id
-   OR r2.loser_issue_record_id IS NOT NULL
+    r1.loser_record_id,
+    r1.survivor_record_id
+FROM {{ ref('entity_redirect_v') }} r1
+LEFT JOIN {{ ref('entity_redirect_v') }} r2
+    ON r1.survivor_record_id = r2.loser_record_id
+WHERE r1.loser_record_id = r1.survivor_record_id
+   OR r2.loser_record_id IS NOT NULL
 ```
