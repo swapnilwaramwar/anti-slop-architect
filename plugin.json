@@ -1,0 +1,12 @@
+{
+  "name": "anti-slop-guardrails",
+  "displayName": "Anti-Slop Guardrails",
+  "version": "1.0.0",
+  "description": "Enforces deterministic architecture, AST/SQL linters, schema contracts, and closed-loop verification hooks so coding agents self-correct before finishing.",
+  "repository": "https://github.com/swapnilwaramwar/anti-slop-architect",
+  "suggestedPrompts": [
+    "Audit this repository's prose docs and CI for unenforced rules and slop risks",
+    "Scaffold scripts/verify_guardrails.py, pre-commit, and CI gates for this project",
+    "Design stateful property tests or invariant checks for our pipeline state transitions"
+  ]
+}
