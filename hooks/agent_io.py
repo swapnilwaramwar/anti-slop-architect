@@ -130,7 +130,9 @@ def render(agent: str, kind: str, decision: Decision) -> str:
         if kind == "stop":
             return json.dumps({"followup_message": decision.reason} if decision.action == "block" else {})
         if decision.action == "allow":
-            return json.dumps({"permission": "allow"})
+            # No opinion: an explicit {"permission": "allow"} would pre-approve the command
+            # and skip the user's own Cursor approval rules.
+            return "{}"
         return json.dumps({"permission": "ask", "user_message": decision.reason, "agent_message": decision.reason})
 
     # Claude / Codex / Gemini. "Allow" prints nothing so the agent's own permission rules still apply.

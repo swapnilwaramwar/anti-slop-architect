@@ -14,7 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_PLUGIN_KEYS = ("name", "displayName", "version", "license", "description", "repository")
 FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---\n", re.DOTALL)
 LOCAL_MD_LINK_RE = re.compile(r"\[[^\]]+\]\((\./[^)#]+)\)")
-PERSONAL_PATH_RE = re.compile(r"(?:/" + r"Users/[^/\s]+/|C:\\\\" + r"Users\\\\[^\\\s]+\\\\)")
+# Split literals keep this file from matching itself. `\\{1,2}` catches both C:\Users\ and the
+# escaped C:\\Users\\ form found in JSON and Python strings.
+PERSONAL_PATH_RE = re.compile(r"(?:/" + r"Users/[^/\s]+/|[A-Za-z]:\\{1,2}" + r"Users\\{1,2}[^\\\s]+\\{1,2})")
 
 
 def check_plugin_manifest(errors: list[str]) -> None:

@@ -74,6 +74,23 @@ def _scan_subproject_targets(directory: Path, depth: int = 0) -> list[tuple[Path
     return found
 
 
+def _ancestor_guardrail_dirs(start: Path) -> list[Path]:
+    """Return ancestors of `start`, up to and including its git root, that hold a guardrail script.
+
+    The walk stops at the first directory containing `.git`, so a script outside the repository is
+    never run. When no git root is found above `start`, nothing is returned.
+    """
+    if (start / ".git").exists():
+        return []
+    found: list[Path] = []
+    for ancestor in start.parents:
+        if _direct_guardrail(ancestor) is not None:
+            found.append(ancestor)
+        if (ancestor / ".git").exists():
+            return found
+    return []
+
+
 def find_guardrail_targets(roots: list[str]) -> list[tuple[Path, Path]]:
     """Locate root-level or monorepo subproject guardrail scripts across active workspace roots.
 
@@ -90,11 +107,11 @@ def find_guardrail_targets(roots: list[str]) -> list[tuple[Path, Path]]:
         if root not in seen_roots and root.is_dir():
             seen_roots.add(root)
             resolved_roots.append(root)
-        # If cwd is a subproject inside a git monorepo whose parent owns a root dispatcher, include parent.
-        parent = root.parent
-        if parent not in seen_roots and (parent / ".git").exists() and _direct_guardrail(parent) is not None:
-            seen_roots.add(parent)
-            resolved_roots.append(parent)
+        # If cwd is nested inside a git repo, include ancestors (up to the git root) that own a guardrail.
+        for ancestor in _ancestor_guardrail_dirs(root):
+            if ancestor not in seen_roots:
+                seen_roots.add(ancestor)
+                resolved_roots.append(ancestor)
 
     direct_roots: dict[Path, Path] = {}
     for root in resolved_roots:
