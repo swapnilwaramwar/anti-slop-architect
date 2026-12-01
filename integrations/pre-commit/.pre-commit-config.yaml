@@ -1,0 +1,10 @@
+# Copy to the root of a target repository. Runs the same check the agents run.
+repos:
+  - repo: local
+    hooks:
+      - id: verify-guardrails
+        name: verify guardrails
+        entry: python3 scripts/verify_guardrails.py
+        language: system
+        pass_filenames: false
+        always_run: true

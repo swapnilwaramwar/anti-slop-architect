@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "python3 \"$HOME/.anti-slop-guardrails/hooks/stop_verify.py\" --agent codex", "timeout": 25 } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "^Bash$", "hooks": [ { "type": "command", "command": "python3 \"$HOME/.anti-slop-guardrails/hooks/pre_command_gate.py\" --agent codex", "timeout": 10 } ] }
+    ]
+  }
+}

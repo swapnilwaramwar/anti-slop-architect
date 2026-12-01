@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "AfterAgent": [
+      { "hooks": [ { "name": "anti-slop-stop-gate", "type": "command", "command": "python3 \"$HOME/.anti-slop-guardrails/hooks/stop_verify.py\" --agent gemini", "timeout": 25000 } ] }
+    ],
+    "BeforeTool": [
+      { "matcher": "run_shell_command", "hooks": [ { "name": "anti-slop-dbt-gate", "type": "command", "command": "python3 \"$HOME/.anti-slop-guardrails/hooks/pre_command_gate.py\" --agent gemini", "timeout": 10000 } ] }
+    ]
+  }
+}

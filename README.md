@@ -45,6 +45,12 @@ Instead of asking agents to *remember* your standards, you encode each invariant
 
 ## Quick Start
 
+### Works With Any Coding Agent
+
+The same two hooks run under **Antigravity, Claude Code, Codex CLI, Gemini CLI and Cursor**. A small adapter ([hooks/agent_io.py](hooks/agent_io.py)) translates each agent's hook format. Agents without hooks (Aider, Copilot, others) are covered by the same check at commit time ([pre-commit](integrations/pre-commit/.pre-commit-config.yaml) or a [plain git hook](integrations/git/pre-commit)) and in CI.
+
+For other agents, clone to `~/.anti-slop-guardrails` and merge one config file from [integrations/](integrations/). The full matrix, install steps and known limits are in **[docs/agents.md](docs/agents.md)**.
+
 ### 1. Install as an Antigravity Plugin (Global)
 
 Clone directly into your Antigravity global plugins directory:
@@ -88,6 +94,7 @@ python3 -m unittest discover -s tests -v
 
 ## Documentation
 
+- [Using It With Any Coding Agent](docs/agents.md)
 - [Architecture & Enforcement Layers](docs/architecture.md)
 - [Hooks, Pre-Commit & CI Customization](docs/hooks-and-customization.md)
 - [Python & AI-Agent Guardrails Reference](skills/repo-hardening/references/python_ai_guardrails.md)

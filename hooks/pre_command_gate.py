@@ -1,29 +1,31 @@
 #!/usr/bin/env python3
-"""Antigravity PreToolUse hook: gates unbounded dbt run commands in sampled dbt repos."""
+"""Before-shell-command hook for any coding agent: gates unbounded dbt runs in sampled dbt repos.
+
+Usage: python3 hooks/pre_command_gate.py [--agent antigravity|claude|codex|gemini|cursor]
+Without --agent the agent is detected from the payload shape.
+"""
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
 
-DBT_RUN_RE = re.compile(r"(?:^|[;&|]\s*|\s)dbt\s+run(?:\s|$)")
+from agent_io import Decision, HookEvent, agent_from_argv, detect_agent, emit, parse_event, read_payload
+
+# `dbt run` and `dbt build` both materialize models and can scan full partitions.
+DBT_MATERIALIZE_RE = re.compile(r"(?:^|[;&|(]\s*|\s)dbt\s+(?:run|build)(?:\s|$)")
+# Bounded only when use_record_limit is explicitly set to true (JSON, YAML or key=value style).
+RECORD_LIMIT_TRUE_RE = re.compile(r"""use_record_limit["']?\s*[:=]\s*["']?true\b""", re.IGNORECASE)
+
+ASK_REASON = (
+    "Full BigQuery dbt run/build detected without `use_record_limit: true`. "
+    "Confirm before scanning full partitions."
+)
 
 
-def allow() -> None:
-    """Emit an allow decision and exit cleanly."""
-    print(json.dumps({"decision": "allow"}))
-    sys.exit(0)
-
-
-def workspace_uses_record_limit(payload: dict) -> bool:
+def workspace_uses_record_limit(roots: list[str]) -> bool:
     """Return True if any active root has a dbt_project.yml defining use_record_limit."""
-    roots: list[str] = []
-    if payload.get("cwd"):
-        roots.append(str(payload["cwd"]))
-    roots.extend(str(p) for p in (payload.get("workspacePaths") or []) if p)
-
     for raw in roots:
         dbt_yml = Path(raw).expanduser() / "dbt_project.yml"
         if dbt_yml.is_file():
@@ -35,37 +37,28 @@ def workspace_uses_record_limit(payload: dict) -> bool:
     return False
 
 
+def evaluate(event: HookEvent) -> Decision:
+    """Decide whether a shell command may run without asking."""
+    if event.kind != "pre_shell" or not event.command:
+        return Decision()
+    if not DBT_MATERIALIZE_RE.search(event.command):
+        return Decision()
+    if not workspace_uses_record_limit(event.roots):
+        return Decision()
+    if RECORD_LIMIT_TRUE_RE.search(event.command):
+        return Decision()
+    return Decision("ask", ASK_REASON)
+
+
 def main() -> None:
-    try:
-        payload = json.load(sys.stdin)
-    except json.JSONDecodeError:
-        allow()
+    forced_agent = agent_from_argv(sys.argv[1:])
+    payload = read_payload()
+    if payload is None:
+        emit(forced_agent or "antigravity", "pre_shell", Decision())
+        return
 
-    tool_call = payload.get("toolCall") or {}
-    if tool_call.get("name") != "run_command":
-        allow()
-
-    cmd = str((tool_call.get("args") or {}).get("CommandLine") or "")
-    if not cmd or not DBT_RUN_RE.search(cmd):
-        allow()
-
-    if not workspace_uses_record_limit(payload):
-        allow()
-
-    if "use_record_limit" in cmd:
-        allow()
-
-    print(
-        json.dumps(
-            {
-                "decision": "ask",
-                "reason": (
-                    "Full BigQuery dbt run detected without `use_record_limit: true`. "
-                    "Confirm before scanning full partitions."
-                ),
-            }
-        )
-    )
+    agent = forced_agent or detect_agent(payload)
+    emit(agent, "pre_shell", evaluate(parse_event(agent, payload)))
 
 
 if __name__ == "__main__":
