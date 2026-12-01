@@ -162,6 +162,15 @@ class TestDbtGateAcrossAgents(unittest.TestCase):
             res = run_json(PRE_GATE_HOOK, shell_payload("cursor", make_dbt_repo(tmp), "cd x && dbt build -s m"), "cursor")
             self.assertEqual(res["permission"], "ask")
 
+    def test_invoke_dbt_ssl_wrapper_is_gated_across_agents(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_dbt_repo(tmp)
+            cmd = r"powershell -NoProfile -File .\invoke_dbt_ssl.ps1 build --select my_model"
+            claude = run_json(PRE_GATE_HOOK, shell_payload("claude", repo, cmd), "claude")
+            self.assertEqual(claude["hookSpecificOutput"]["permissionDecision"], "ask")
+            cursor = run_json(PRE_GATE_HOOK, shell_payload("cursor", repo, cmd), "cursor")
+            self.assertEqual(cursor["permission"], "ask")
+
     def test_non_shell_tool_is_ignored(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             payload = {"hook_event_name": "PreToolUse", "cwd": str(make_dbt_repo(tmp)), "tool_name": "Write", "tool_input": {"command": "dbt run"}}

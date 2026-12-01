@@ -10,8 +10,8 @@ All notable changes to `anti-slop-architect` are documented here.
 - `docs/agents.md` support matrix; `tests/test_agents.py` cross-agent contract tests; `verify_guardrails.py` validates `integrations/*/*.json`.
 
 ### Fixed
-- dbt gate now also catches `dbt build`, and treats `use_record_limit` as bounded only when set to `true`.
-- Stop gate no longer skips the guardrail when `git` cannot run; it runs the check instead.
+- dbt gate now also catches `dbt build`, `dbt.exe` flags, and `invoke_dbt*.(ps1|sh|cmd|bat)` wrapper scripts, scans monorepo child/sibling `dbt_project.yml` files for `use_record_limit`, and treats `use_record_limit` as bounded only when set to `true`.
+- Stop gate now discovers monorepo subproject `scripts/verify_guardrails.py` targets (depth 1–2) when no root dispatcher exists, scopes `git status --porcelain -- .` per subproject, aggregates multi-project failures, and still runs when `git` is unavailable.
 
 ## [1.0.0] - 2026-11-30
 

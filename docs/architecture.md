@@ -24,22 +24,22 @@ Invoked by Antigravity at the end of an agent turn (`hooks.json` -> `closed-loop
 2. Allows immediately if:
    - `terminationReason != "NO_TOOL_CALL"`
    - `executionNum >= 2` (`MAX_CONTINUATIONS = 2`, preventing infinite loops)
-   - No `scripts/verify_guardrails.py` or `.agents/verify_guardrails.py` exists in `cwd` or `workspacePaths`
-   - `git status --porcelain` shows a clean working tree (avoids unnecessary overhead on read-only sessions)
-3. Runs `python3 <script_path>` inside the workspace root with a `20s` timeout.
-4. On failure or timeout, writes `{"decision": "continue", "reason": "..."}` to `stdout` with the trailing `2000` characters of combined `stdout`/`stderr`, forcing the agent to resolve violations before returning control.
+   - No `scripts/verify_guardrails.py` or `.agents/verify_guardrails.py` exists at the workspace root or in depth 1–2 monorepo project subdirectories
+   - `git status --porcelain -- .` shows a clean subtree for every discovered target (avoids unnecessary overhead on read-only sessions or untouched sibling projects)
+3. When a root-level `verify_guardrails.py` dispatcher exists, runs it at the root; otherwise runs `python3 <script_path>` inside each dirty subproject with a `20s` timeout per target.
+4. On failure or timeout, writes `{"decision": "continue", "reason": "..."}` to `stdout` with the trailing `2000` characters of aggregated `stdout`/`stderr`, forcing the agent to resolve violations before returning control.
 
 ### `PreToolUse` Hook (`hooks/pre_command_gate.py`)
 
 Invoked before `run_command` (`hooks.json` -> `unbounded-dbt-run-gate`):
 
-1. Allows immediately if `toolCall.name != "run_command"` or `CommandLine` does not match `\bdbt run\b`.
-2. Checks `cwd` and `workspacePaths` for a `dbt_project.yml` containing `use_record_limit`.
-3. If the project opts into `use_record_limit` and the `dbt run` command omits `use_record_limit`, emits:
+1. Allows immediately if `toolCall.name != "run_command"` or `CommandLine` does not invoke `dbt` / `dbt.exe` or `invoke_dbt*.(ps1|sh|cmd|bat)` with `run` or `build`.
+2. Checks `cwd`, `workspacePaths`, any parent git monorepo root, and depth 1–2 project subdirectories for a `dbt_project.yml` containing `use_record_limit`.
+3. If the workspace opts into `use_record_limit` and the command omits `use_record_limit: true`, emits:
    ```json
    {
      "decision": "ask",
-     "reason": "Full BigQuery dbt run detected without `use_record_limit: true`. Confirm before scanning full partitions."
+     "reason": "Full BigQuery dbt run/build detected without `use_record_limit: true`. Confirm before scanning full partitions."
    }
    ```
    Otherwise emits `{"decision": "allow"}`.

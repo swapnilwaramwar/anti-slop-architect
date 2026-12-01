@@ -96,6 +96,75 @@ class TestStopVerifyHook(unittest.TestCase):
             )
             self.assertEqual(res, {"decision": "allow"})
 
+    def test_monorepo_dirty_subproject_runs_and_skips_clean_sibling(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            init_git_repo(repo)
+
+            prod = repo / "PRODUCTION"
+            (prod / "scripts").mkdir(parents=True)
+            (prod / "scripts" / "verify_guardrails.py").write_text(
+                "import sys\nprint('PROD SHOULD NOT RUN WHEN CLEAN')\nsys.exit(1)\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "add", "."], cwd=repo, capture_output=True, check=True)
+            subprocess.run(["git", "commit", "-m", "add clean prod"], cwd=repo, capture_output=True, check=True)
+
+            sandbox = repo / "SANDBOX_RSA_ASSESSMENT"
+            (sandbox / "scripts").mkdir(parents=True)
+            (sandbox / "scripts" / "verify_guardrails.py").write_text(
+                "import sys\nprint('Sandbox guardrail violation')\nsys.exit(1)\n",
+                encoding="utf-8",
+            )
+
+            res = run_hook(STOP_HOOK, {"terminationReason": "NO_TOOL_CALL", "executionNum": 0, "cwd": str(repo)})
+            self.assertEqual(res["decision"], "continue")
+            self.assertIn("Sandbox guardrail violation", res["reason"])
+            self.assertNotIn("PROD SHOULD NOT RUN WHEN CLEAN", res["reason"])
+
+    def test_monorepo_multiple_dirty_subprojects_aggregates_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            init_git_repo(repo)
+
+            for name, msg in (("PRODUCTION", "Prod violation"), ("SANDBOX_RSA_ASSESSMENT", "Sandbox violation")):
+                sub = repo / name
+                (sub / "scripts").mkdir(parents=True)
+                (sub / "scripts" / "verify_guardrails.py").write_text(
+                    f"import sys\nprint('{msg}')\nsys.exit(1)\n",
+                    encoding="utf-8",
+                )
+
+            res = run_hook(STOP_HOOK, {"terminationReason": "NO_TOOL_CALL", "executionNum": 0, "cwd": str(repo)})
+            self.assertEqual(res["decision"], "continue")
+            self.assertIn("Prod violation", res["reason"])
+            self.assertIn("Sandbox violation", res["reason"])
+
+    def test_root_dispatcher_takes_precedence_over_subprojects(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            init_git_repo(repo)
+            (repo / "scripts").mkdir()
+            (repo / "scripts" / "verify_guardrails.py").write_text("print('root ok')\n", encoding="utf-8")
+
+            sub = repo / "SANDBOX_RSA_ASSESSMENT"
+            (sub / "scripts").mkdir(parents=True)
+            (sub / "scripts" / "verify_guardrails.py").write_text(
+                "import sys\nprint('child should be delegated to root')\nsys.exit(1)\n",
+                encoding="utf-8",
+            )
+
+            res = run_hook(
+                STOP_HOOK,
+                {
+                    "terminationReason": "NO_TOOL_CALL",
+                    "executionNum": 0,
+                    "cwd": str(sub),
+                    "workspacePaths": [str(repo)],
+                },
+            )
+            self.assertEqual(res, {"decision": "allow"})
+
 
 class TestPreCommandGateHook(unittest.TestCase):
     def test_non_dbt_command_allows(self) -> None:
@@ -136,6 +205,76 @@ class TestPreCommandGateHook(unittest.TestCase):
                 {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}, "cwd": str(repo)},
             )
             self.assertEqual(res, {"decision": "allow"})
+
+    def test_invoke_dbt_ssl_wrapper_asks_when_unbounded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "dbt_project.yml").write_text("name: demo\nvars:\n  use_record_limit: true\n", encoding="utf-8")
+            for cmd in (
+                r".\invoke_dbt_ssl.ps1 build --select my_model",
+                r"powershell -NoProfile -File scripts\invoke_dbt_ssl.ps1 run",
+                "dbt.exe --no-use-colors build",
+            ):
+                with self.subTest(cmd=cmd):
+                    res = run_hook(
+                        PRE_GATE_HOOK,
+                        {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}, "cwd": str(repo)},
+                    )
+                    self.assertEqual(res["decision"], "ask")
+
+    def test_invoke_dbt_ssl_wrapper_allows_when_bounded_or_non_materialize(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "dbt_project.yml").write_text("name: demo\nvars:\n  use_record_limit: true\n", encoding="utf-8")
+            for cmd in (
+                r".\invoke_dbt_ssl.ps1 build --vars '{\"use_record_limit\": true}'",
+                r".\invoke_dbt_ssl.ps1 test --select tag:build",
+                "dbt test --select tag:run",
+            ):
+                with self.subTest(cmd=cmd):
+                    res = run_hook(
+                        PRE_GATE_HOOK,
+                        {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}, "cwd": str(repo)},
+                    )
+                    self.assertEqual(res, {"decision": "allow"})
+
+    def test_monorepo_subproject_inherits_sibling_record_limit_opt_in(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            init_git_repo(repo)
+            prod = repo / "PRODUCTION"
+            prod.mkdir()
+            (prod / "dbt_project.yml").write_text("name: prod\nvars:\n  use_record_limit: true\n", encoding="utf-8")
+
+            sandbox = repo / "SANDBOX_RSA_ASSESSMENT"
+            sandbox.mkdir()
+            (sandbox / "dbt_project.yml").write_text("name: sandbox\n", encoding="utf-8")
+
+            # Invoked from monorepo root
+            res_root = run_hook(
+                PRE_GATE_HOOK,
+                {
+                    "toolCall": {
+                        "name": "run_command",
+                        "args": {"CommandLine": r".\SANDBOX_RSA_ASSESSMENT\invoke_dbt_ssl.ps1 build"},
+                    },
+                    "cwd": str(repo),
+                },
+            )
+            self.assertEqual(res_root["decision"], "ask")
+
+            # Invoked with cwd inside SANDBOX_RSA_ASSESSMENT subproject
+            res_sub = run_hook(
+                PRE_GATE_HOOK,
+                {
+                    "toolCall": {
+                        "name": "run_command",
+                        "args": {"CommandLine": r".\invoke_dbt_ssl.ps1 build"},
+                    },
+                    "cwd": str(sandbox),
+                },
+            )
+            self.assertEqual(res_sub["decision"], "ask")
 
 
 if __name__ == "__main__":

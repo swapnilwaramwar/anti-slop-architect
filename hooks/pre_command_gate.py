@@ -13,10 +13,42 @@ from pathlib import Path
 
 from agent_io import Decision, HookEvent, agent_from_argv, detect_agent, emit, parse_event, read_payload
 
-# `dbt run` and `dbt build` both materialize models and can scan full partitions.
-DBT_MATERIALIZE_RE = re.compile(r"(?:^|[;&|(]\s*|\s)dbt\s+(?:run|build)(?:\s|$)")
-# Bounded only when use_record_limit is explicitly set to true (JSON, YAML or key=value style).
-RECORD_LIMIT_TRUE_RE = re.compile(r"""use_record_limit["']?\s*[:=]\s*["']?true\b""", re.IGNORECASE)
+_OTHER_DBT_SUBCMD = (
+    r"(?:test|compile|parse|deps|seed|ls|list|show|debug|clean|docs|source|snapshot|run-operation)"
+)
+
+# `dbt run` / `dbt build` (including `dbt.exe` and wrapper scripts like `invoke_dbt_ssl.ps1`)
+# materialize models and can scan full BigQuery partitions.
+DBT_MATERIALIZE_RE = re.compile(
+    r"(?:"
+    rf"(?:^|[;&|(]\s*|\s)dbt(?:\.exe)?(?:\s+(?!{_OTHER_DBT_SUBCMD}\b)--?\S+(?:\s+(?!{_OTHER_DBT_SUBCMD}\b|(?:run|build)\b)[^-\s;&|)\"']\S*)?)*\s+(?:run|build)(?:\s|[;&|)\"']|$)"
+    r"|"
+    rf"invoke_dbt[\w.-]*\.(?:ps1|sh|cmd|bat)[\"']?(?:\s+(?!{_OTHER_DBT_SUBCMD}\b)[^\s;&|]+)*?\s+(?:run|build)(?:\s|[;&|)\"']|$)"
+    r")",
+    re.IGNORECASE,
+)
+
+# Bounded only when use_record_limit is explicitly set to true (JSON, escaped PowerShell JSON, YAML, or key=value).
+RECORD_LIMIT_TRUE_RE = re.compile(
+    r"""use_record_limit(?:\\?["'])?\s*[:=]\s*(?:\\?["'])?\$?true\b""",
+    re.IGNORECASE,
+)
+
+SKIP_DIRS = {
+    ".git",
+    ".hg",
+    ".svn",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    "target",
+    "dbt_packages",
+    "dist",
+    "build",
+    ".agents",
+}
+MAX_SUBDIR_DEPTH = 2
 
 ASK_REASON = (
     "Full BigQuery dbt run/build detected without `use_record_limit: true`. "
@@ -24,16 +56,52 @@ ASK_REASON = (
 )
 
 
+def _iter_candidate_dirs(base: Path, depth: int = 0):
+    """Yield `base` and non-hidden project subdirectories up to MAX_SUBDIR_DEPTH."""
+    yield base
+    if depth >= MAX_SUBDIR_DEPTH:
+        return
+    try:
+        children = sorted(base.iterdir())
+    except OSError:
+        return
+    for child in children:
+        if child.name.startswith(".") or child.name in SKIP_DIRS:
+            continue
+        if child.is_dir():
+            yield from _iter_candidate_dirs(child, depth + 1)
+
+
 def workspace_uses_record_limit(roots: list[str]) -> bool:
-    """Return True if any active root has a dbt_project.yml defining use_record_limit."""
+    """Return True if any active root, parent git monorepo root, or subproject defines use_record_limit."""
+    search_bases: list[Path] = []
+    seen_bases: set[Path] = set()
+
     for raw in roots:
-        dbt_yml = Path(raw).expanduser() / "dbt_project.yml"
-        if dbt_yml.is_file():
-            try:
-                if "use_record_limit" in dbt_yml.read_text(encoding="utf-8"):
-                    return True
-            except OSError:
+        try:
+            root = Path(raw).expanduser().resolve()
+        except OSError:
+            continue
+        if not root.is_dir():
+            continue
+        for candidate_base in (root, root.parent if (root.parent / ".git").exists() else None):
+            if candidate_base is not None and candidate_base not in seen_bases:
+                seen_bases.add(candidate_base)
+                search_bases.append(candidate_base)
+
+    checked_dirs: set[Path] = set()
+    for base in search_bases:
+        for directory in _iter_candidate_dirs(base):
+            if directory in checked_dirs:
                 continue
+            checked_dirs.add(directory)
+            dbt_yml = directory / "dbt_project.yml"
+            if dbt_yml.is_file():
+                try:
+                    if "use_record_limit" in dbt_yml.read_text(encoding="utf-8"):
+                        return True
+                except OSError:
+                    continue
     return False
 
 

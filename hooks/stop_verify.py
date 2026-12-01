@@ -17,6 +17,21 @@ GUARDRAIL_CANDIDATES = (
     Path("scripts/verify_guardrails.py"),
     Path(".agents/verify_guardrails.py"),
 )
+SKIP_DIRS = {
+    ".git",
+    ".hg",
+    ".svn",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    "target",
+    "dbt_packages",
+    "dist",
+    "build",
+    ".agents",
+}
+MAX_SUBDIR_DEPTH = 2
 MAX_CONTINUATIONS = 2
 SUBPROCESS_TIMEOUT_SEC = 20
 
@@ -30,30 +45,99 @@ def retry_limit_reached(event: HookEvent) -> bool:
     return event.already_continued
 
 
-def find_guardrail_target(roots: list[str]) -> tuple[Path, Path] | None:
-    """Locate the first workspace root containing a guardrail script."""
-    seen: set[Path] = set()
-    for raw in roots:
-        root = Path(raw).expanduser().resolve()
-        if root in seen or not root.is_dir():
-            continue
-        seen.add(root)
-        for rel in GUARDRAIL_CANDIDATES:
-            candidate = root / rel
-            if candidate.is_file():
-                return root, candidate
+def _direct_guardrail(directory: Path) -> Path | None:
+    """Return the guardrail script directly inside `directory`, or None."""
+    for rel in GUARDRAIL_CANDIDATES:
+        candidate = directory / rel
+        if candidate.is_file():
+            return candidate
     return None
 
 
-def is_git_dirty(repo_root: Path) -> bool:
-    """Return True if there may be unverified changes.
+def _scan_subproject_targets(directory: Path, depth: int = 0) -> list[tuple[Path, Path]]:
+    """Discover guardrail scripts in monorepo project subdirectories up to MAX_SUBDIR_DEPTH."""
+    if depth >= MAX_SUBDIR_DEPTH:
+        return []
+    found: list[tuple[Path, Path]] = []
+    try:
+        children = sorted(directory.iterdir())
+    except OSError:
+        return []
+    for child in children:
+        if child.name.startswith(".") or child.name in SKIP_DIRS or not child.is_dir():
+            continue
+        direct = _direct_guardrail(child)
+        if direct is not None:
+            found.append((child, direct))
+        else:
+            found.extend(_scan_subproject_targets(child, depth + 1))
+    return found
 
-    Clean git tree -> False (skip). Modified files, not a git repo, or git unavailable -> True,
-    so a missing git binary never silently disables the guardrail.
+
+def find_guardrail_targets(roots: list[str]) -> list[tuple[Path, Path]]:
+    """Locate root-level or monorepo subproject guardrail scripts across active workspace roots.
+
+    When an ancestor directory defines its own root `verify_guardrails.py` dispatcher, it takes
+    precedence over child subproject scripts beneath it so checks do not execute twice.
+    """
+    resolved_roots: list[Path] = []
+    seen_roots: set[Path] = set()
+    for raw in roots:
+        try:
+            root = Path(raw).expanduser().resolve()
+        except OSError:
+            continue
+        if root not in seen_roots and root.is_dir():
+            seen_roots.add(root)
+            resolved_roots.append(root)
+        # If cwd is a subproject inside a git monorepo whose parent owns a root dispatcher, include parent.
+        parent = root.parent
+        if parent not in seen_roots and (parent / ".git").exists() and _direct_guardrail(parent) is not None:
+            seen_roots.add(parent)
+            resolved_roots.append(parent)
+
+    direct_roots: dict[Path, Path] = {}
+    for root in resolved_roots:
+        script = _direct_guardrail(root)
+        if script is not None:
+            direct_roots[root] = script
+
+    # Drop any direct target whose strict ancestor also defines a root guardrail dispatcher.
+    top_direct: dict[Path, Path] = {
+        root: script
+        for root, script in direct_roots.items()
+        if not any(anc != root and root.is_relative_to(anc) for anc in direct_roots)
+    }
+
+    targets: list[tuple[Path, Path]] = []
+    seen_scripts: set[Path] = set()
+
+    for root in resolved_roots:
+        if any(root == anc or root.is_relative_to(anc) for anc in top_direct):
+            anc = next(anc for anc in top_direct if root == anc or root.is_relative_to(anc))
+            script = top_direct[anc]
+            if script not in seen_scripts:
+                seen_scripts.add(script)
+                targets.append((anc, script))
+            continue
+
+        for sub_dir, sub_script in _scan_subproject_targets(root):
+            if sub_script not in seen_scripts:
+                seen_scripts.add(sub_script)
+                targets.append((sub_dir, sub_script))
+
+    return targets
+
+
+def is_git_dirty(repo_root: Path) -> bool:
+    """Return True if there may be unverified changes under `repo_root`.
+
+    Clean git subtree -> False (skip). Modified/untracked files in `repo_root`, not a git repo,
+    or git unavailable -> True, so a missing git binary never silently disables the guardrail.
     """
     try:
         res = subprocess.run(
-            ["git", "status", "--porcelain"],
+            ["git", "status", "--porcelain", "--", "."],
             cwd=repo_root,
             capture_output=True,
             text=True,
@@ -74,35 +158,48 @@ def evaluate(event: HookEvent) -> Decision:
     if retry_limit_reached(event):
         return Decision()
 
-    target = find_guardrail_target(event.roots)
-    if target is None:
+    targets = find_guardrail_targets(event.roots)
+    if not targets:
         return Decision()
 
-    repo_root, script_path = target
-    if not is_git_dirty(repo_root):
-        return Decision()
+    multi = len(targets) > 1
+    failures: list[str] = []
 
-    rel_script = script_path.relative_to(repo_root)
-    try:
-        proc = subprocess.run(
-            [sys.executable, str(script_path)],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            timeout=SUBPROCESS_TIMEOUT_SEC,
-        )
-    except subprocess.TimeoutExpired:
+    for repo_root, script_path in targets:
+        if not is_git_dirty(repo_root):
+            continue
+
+        rel_script = script_path.relative_to(repo_root)
+        prefix = f"[{repo_root.name}] " if multi else ""
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(script_path)],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                timeout=SUBPROCESS_TIMEOUT_SEC,
+            )
+        except subprocess.TimeoutExpired:
+            failures.append(
+                f"{prefix}Guardrail script `{rel_script}` timed out after {SUBPROCESS_TIMEOUT_SEC}s. "
+                "Inspect and fix before finishing."
+            )
+            continue
+        except OSError as exc:
+            failures.append(f"{prefix}Failed to execute `{rel_script}`: {exc}")
+            continue
+
+        if proc.returncode != 0:
+            combined = "\n".join(part for part in (proc.stdout, proc.stderr) if part).strip()
+            tail = combined[-2000:] if combined else f"Exited with code {proc.returncode}."
+            failures.append(f"[{repo_root.name}]\n{tail}" if multi else tail)
+
+    if failures:
+        joined = "\n\n".join(failures)
         return Decision(
             "block",
-            f"Guardrail script `{rel_script}` timed out after {SUBPROCESS_TIMEOUT_SEC}s. Inspect and fix before finishing.",
+            "Deterministic guardrail check failed. Fix violations before finishing:\n" + joined[-2000:],
         )
-    except OSError as exc:
-        return Decision("block", f"Failed to execute `{rel_script}`: {exc}")
-
-    if proc.returncode != 0:
-        combined = "\n".join(part for part in (proc.stdout, proc.stderr) if part).strip()
-        tail = combined[-2000:] if combined else f"Exited with code {proc.returncode}."
-        return Decision("block", "Deterministic guardrail check failed. Fix violations before finishing:\n" + tail)
 
     return Decision()
 
