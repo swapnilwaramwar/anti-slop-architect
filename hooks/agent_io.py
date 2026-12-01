@@ -44,8 +44,13 @@ class Decision:
     reason: str = ""
 
 
-def detect_agent(payload: dict) -> str:
-    """Guess which agent sent the payload from its shape."""
+def detect_agent(payload: dict) -> str | None:
+    """Guess which agent sent the payload from its shape.
+
+    Returns None when the payload does not match any known agent.
+    Claude Code is detected by its own hook_event_name fields (Stop,
+    SubagentStop, PreToolUse), not by a catch-all fallback.
+    """
     if "terminationReason" in payload or "toolCall" in payload:
         return "antigravity"
     if "cursor_version" in payload or "workspace_roots" in payload:
@@ -55,7 +60,9 @@ def detect_agent(payload: dict) -> str:
         return "gemini"
     if "turn_id" in payload:
         return "codex"
-    return "claude"
+    if event_name in ("Stop", "SubagentStop", "PreToolUse"):
+        return "claude"
+    return None
 
 
 def _roots(payload: dict, extra_keys: tuple[str, ...]) -> list[str]:

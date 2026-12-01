@@ -17,6 +17,13 @@ that reads that agent's hook JSON and writes back the reply format it expects.
 Claude Code, Codex and Gemini only report a yes/no "already continued" flag, so they get one retry.
 Antigravity and Cursor report a count, so they get `MAX_CONTINUATIONS = 2`.
 
+### Unrecognised agents
+
+If a hook receives a payload shape it does not recognise, it prints a warning to stderr
+("unrecognised agent payload, pass --agent NAME") and allows the turn. A hook cannot block a
+caller whose reply format it does not know, so fail-closed is not possible here. Always pass
+`--agent <name>` explicitly when installing for an agent not listed above.
+
 ## 2. Install
 
 Clone once to a shared location. Every config file below points at it:

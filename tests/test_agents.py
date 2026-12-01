@@ -177,6 +177,34 @@ class TestDbtGateAcrossAgents(unittest.TestCase):
             cursor = run_json(PRE_GATE_HOOK, shell_payload("cursor", repo, cmd), "cursor")
             self.assertEqual(cursor["permission"], "ask")
 
+    def test_unknown_agent_warns_and_allows(self) -> None:
+        """Truly unknown payloads warn to stderr but do not block (hook cannot speak the caller's reply format)."""
+        payload = {"session_id": "s", "cwd": "/tmp", "custom_field": 1}
+        proc = subprocess.run(
+            [sys.executable, str(STOP_HOOK)],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+        self.assertEqual(proc.stdout.strip(), "")
+        self.assertIn("unrecognised agent payload", proc.stderr)
+
+    def test_claude_detected_by_own_fields_not_fallback(self) -> None:
+        """Claude payloads match on hook_event_name, not on the catch-all fallback."""
+        sys.path.insert(0, str(ROOT / "hooks"))
+        try:
+            from agent_io import detect_agent
+        finally:
+            sys.path.pop(0)
+
+        self.assertEqual(detect_agent({"hook_event_name": "Stop", "cwd": "/tmp"}), "claude")
+        self.assertEqual(detect_agent({"hook_event_name": "PreToolUse", "cwd": "/tmp"}), "claude")
+        self.assertEqual(detect_agent({"hook_event_name": "SubagentStop", "cwd": "/tmp"}), "claude")
+        # Unknown payload still returns None
+        self.assertIsNone(detect_agent({"session_id": "s", "cwd": "/tmp"}))
+
     def test_non_shell_tool_is_ignored(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             payload = {"hook_event_name": "PreToolUse", "cwd": str(make_dbt_repo(tmp)), "tool_name": "Write", "tool_input": {"command": "dbt run"}}

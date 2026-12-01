@@ -126,6 +126,11 @@ def main() -> None:
         return
 
     agent = forced_agent or detect_agent(payload)
+    if agent is None:
+        print("unrecognised agent payload, pass --agent NAME", file=sys.stderr)
+        emit("unknown", "pre_shell", Decision())
+        return
+
     emit(agent, "pre_shell", evaluate(parse_event(agent, payload)))
 
 
