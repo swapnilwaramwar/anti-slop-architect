@@ -149,7 +149,13 @@ class TestDbtGateAcrossAgents(unittest.TestCase):
             self.assertEqual(run_raw(PRE_GATE_HOOK, shell_payload("claude", repo, cmd), "claude"), "")
             self.assertEqual(run_raw(PRE_GATE_HOOK, shell_payload("codex", repo, cmd), "codex"), "")
             self.assertEqual(run_json(PRE_GATE_HOOK, shell_payload("gemini", repo, cmd), "gemini"), {})
-            self.assertEqual(run_json(PRE_GATE_HOOK, shell_payload("cursor", repo, cmd), "cursor"), {"permission": "allow"})
+            self.assertEqual(run_raw(PRE_GATE_HOOK, shell_payload("cursor", repo, cmd), "cursor"), "{}")
+
+    def test_cursor_non_dbt_command_has_no_opinion(self) -> None:
+        # An explicit {"permission": "allow"} would pre-approve the command past the user's Cursor rules.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run_raw(PRE_GATE_HOOK, shell_payload("cursor", Path(tmp), "ls -la"), "cursor")
+            self.assertEqual(out, "{}")
 
     def test_record_limit_false_is_not_bounded(self) -> None:
         cmd = "dbt run --vars '{\"use_record_limit\": false}'"

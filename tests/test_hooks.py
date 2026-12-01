@@ -165,6 +165,53 @@ class TestStopVerifyHook(unittest.TestCase):
             )
             self.assertEqual(res, {"decision": "allow"})
 
+    def test_deeply_nested_cwd_finds_repo_root_guardrail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            init_git_repo(repo)
+            (repo / "scripts").mkdir()
+            (repo / "scripts" / "verify_guardrails.py").write_text(
+                "import sys\nprint('root guardrail failed')\nsys.exit(1)\n", encoding="utf-8"
+            )
+            nested = repo / "backend" / "app"
+            nested.mkdir(parents=True)
+
+            res = run_hook(STOP_HOOK, {"terminationReason": "NO_TOOL_CALL", "executionNum": 0, "cwd": str(nested)})
+            self.assertEqual(res["decision"], "continue")
+            self.assertIn("root guardrail failed", res["reason"])
+
+    def test_walk_up_stops_at_git_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = Path(tmp)
+            (outside / "scripts").mkdir()
+            (outside / "scripts" / "verify_guardrails.py").write_text(
+                "import sys\nprint('outside script must not run')\nsys.exit(1)\n", encoding="utf-8"
+            )
+            repo = outside / "repo"
+            nested = repo / "backend" / "app"
+            nested.mkdir(parents=True)
+            init_git_repo(repo)
+
+            res = run_hook(STOP_HOOK, {"terminationReason": "NO_TOOL_CALL", "executionNum": 0, "cwd": str(nested)})
+            self.assertEqual(res, {"decision": "allow"})
+
+
+class TestPersonalPathCheck(unittest.TestCase):
+    def test_detects_unix_and_windows_home_paths(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            from verify_guardrails import PERSONAL_PATH_RE
+        finally:
+            sys.path.pop(0)
+        backslash = "\\"
+        # Built from parts so this test file does not trip the repository's own path check.
+        windows_path = "C:" + backslash + "Users" + backslash + "bob" + backslash + "x.py"
+        escaped_windows_path = windows_path.replace(backslash, backslash * 2)
+        self.assertTrue(PERSONAL_PATH_RE.search(windows_path))
+        self.assertTrue(PERSONAL_PATH_RE.search(escaped_windows_path))
+        self.assertTrue(PERSONAL_PATH_RE.search("/" + "Users/bob/x.py"))
+        self.assertFalse(PERSONAL_PATH_RE.search("C:" + backslash + "Program Files" + backslash + "x"))
+
 
 class TestPreCommandGateHook(unittest.TestCase):
     def test_non_dbt_command_allows(self) -> None:

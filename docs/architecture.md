@@ -59,8 +59,16 @@ anti-slop-architect/
 ├── plugin.json                       # Antigravity plugin manifest
 ├── hooks.json                        # Hook event bindings (Stop, PreToolUse)
 ├── hooks/
+│   ├── agent_io.py                   # Per-agent payload parsing and reply rendering
 │   ├── stop_verify.py                # Closed-loop Stop verification gate
-│   └── pre_command_gate.py           # FinOps dbt run confirmation gate
+│   └── pre_command_gate.py           # FinOps dbt run/build confirmation gate
+├── integrations/                     # Hook config per agent, plus git and pre-commit hooks
+│   ├── claude-code/settings.json
+│   ├── codex/hooks.json
+│   ├── cursor/hooks.json
+│   ├── gemini-cli/settings.json
+│   ├── git/pre-commit
+│   └── pre-commit/.pre-commit-config.yaml
 ├── rules/
 │   └── AGENTS.md                     # Global always-on anti-slop rule
 ├── skills/
@@ -73,8 +81,10 @@ anti-slop-architect/
 ├── scripts/
 │   └── verify_guardrails.py          # Self-checks for this plugin repository
 ├── tests/
+│   ├── test_agents.py                # Cross-agent input/output contract tests
 │   └── test_hooks.py                 # Offline unittest suite for both hooks
 ├── docs/
+│   ├── agents.md                     # Per-agent support, install paths and limits
 │   ├── architecture.md
 │   └── hooks-and-customization.md
 └── .github/
