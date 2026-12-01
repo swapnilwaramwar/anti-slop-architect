@@ -1,0 +1,10 @@
+#!/bin/sh
+# Plain git hook (no pre-commit framework needed). Install in a target repository:
+#   cp pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+root="$(git rev-parse --show-toplevel)" || exit 1
+for script in "$root/scripts/verify_guardrails.py" "$root/.agents/verify_guardrails.py"; do
+  if [ -f "$script" ]; then
+    cd "$root" && exec python3 "$script"
+  fi
+done
+exit 0

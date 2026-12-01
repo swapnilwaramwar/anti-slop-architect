@@ -75,6 +75,48 @@ def check_hooks_manifest(errors: list[str]) -> None:
                 errors.append(f"hooks.json references missing script '{rel}'.")
 
 
+KNOWN_AGENTS = ("antigravity", "claude", "codex", "gemini", "cursor")
+HOOK_SCRIPT_RE = re.compile(r"hooks/([A-Za-z0-9_]+\.py)")
+AGENT_FLAG_RE = re.compile(r"--agent[ =]([a-z-]+)")
+
+
+def _iter_strings(node: object):
+    """Yield every string value nested anywhere in parsed JSON."""
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for value in node.values():
+            yield from _iter_strings(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _iter_strings(value)
+
+
+def check_integrations(errors: list[str]) -> None:
+    """Validate per-agent hook configs: valid JSON, existing hook scripts, known --agent names."""
+    config_files = sorted((ROOT / "integrations").glob("*/*.json"))
+    if not config_files:
+        errors.append("No integrations/*/*.json agent configs found.")
+        return
+    for config in config_files:
+        rel = config.relative_to(ROOT)
+        try:
+            data = json.loads(config.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"{rel}: invalid JSON: {exc}")
+            continue
+        commands = [s for s in _iter_strings(data) if HOOK_SCRIPT_RE.search(s)]
+        if not commands:
+            errors.append(f"{rel}: references no hook scripts.")
+        for cmd in commands:
+            for script in HOOK_SCRIPT_RE.findall(cmd):
+                if not (ROOT / "hooks" / script).is_file():
+                    errors.append(f"{rel}: references missing hook script 'hooks/{script}'.")
+            agent = AGENT_FLAG_RE.search(cmd)
+            if not agent or agent.group(1) not in KNOWN_AGENTS:
+                errors.append(f"{rel}: command '{cmd}' must pass --agent with one of {KNOWN_AGENTS}.")
+
+
 def check_skills(errors: list[str]) -> None:
     """Validate SKILL.md frontmatter and relative reference links."""
     skills_dir = ROOT / "skills"
@@ -138,6 +180,7 @@ def main() -> int:
     errors: list[str] = []
     check_plugin_manifest(errors)
     check_hooks_manifest(errors)
+    check_integrations(errors)
     check_skills(errors)
     check_python_syntax_and_hygiene(errors)
     run_unit_tests(errors)
